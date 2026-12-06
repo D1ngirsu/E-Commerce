@@ -1,5 +1,17 @@
 node_modules
+dist
+build
+coverage
+*.log
+.env*
+!.env.example
 # Keep environment variables out of version control
 .env
+.DS_Store
+Thumbs.db
+*.tmp
+*.swp
+.vscode
+.idea
 
 /generated/prisma

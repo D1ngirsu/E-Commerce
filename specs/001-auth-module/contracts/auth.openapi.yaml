@@ -1,0 +1,256 @@
+openapi: 3.0.3
+info:
+  title: E-Commerce Auth API
+  version: 1.0.0
+paths:
+  /api/v1/auth/register:
+    post:
+      tags: [Auth]
+      summary: Register a local customer
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Account created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegisterResponse'
+        '400':
+          description: Validation failed or unexpected protected fields submitted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Email already registered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: Sign in with email and password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Access session issued and refresh credential set
+          headers:
+            Set-Cookie:
+              description: HttpOnly, Secure, host-only refresh cookie; SameSite=None; Path=/api/v1/auth; no Domain attribute
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '401':
+          description: Invalid credentials or OAuth-only account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Account is inactive
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/auth/google:
+    get:
+      tags: [Auth]
+      summary: Start Google OAuth2 authorization
+      security: []
+      responses:
+        '302':
+          description: Redirect to Google
+  /api/v1/auth/google/callback:
+    get:
+      tags: [Auth]
+      summary: Complete Google OAuth2 authorization
+      security: []
+      responses:
+        '302':
+          description: Redirect to frontend with secure refresh cookie
+          headers:
+            Set-Cookie:
+              description: HttpOnly, Secure, host-only refresh cookie; SameSite=None; Path=/api/v1/auth; no Domain attribute
+              schema:
+                type: string
+            Location:
+              description: Frontend redirect URL containing no access or refresh credentials
+              schema:
+                type: string
+        '400':
+          description: Provider authorization cancelled or failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Inactive account or unverified provider identity
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/auth/github:
+    get:
+      tags: [Auth]
+      summary: Start GitHub OAuth2 authorization
+      security: []
+      responses:
+        '302':
+          description: Redirect to GitHub
+  /api/v1/auth/github/callback:
+    get:
+      tags: [Auth]
+      summary: Complete GitHub OAuth2 authorization
+      security: []
+      responses:
+        '302':
+          description: Redirect to frontend with secure refresh cookie
+          headers:
+            Set-Cookie:
+              description: HttpOnly, Secure, host-only refresh cookie; SameSite=None; Path=/api/v1/auth; no Domain attribute
+              schema:
+                type: string
+            Location:
+              description: Frontend redirect URL containing no access or refresh credentials
+              schema:
+                type: string
+        '400':
+          description: Provider authorization cancelled or failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Inactive account or unverified provider identity
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Rotate the refresh session
+      security:
+        - refreshCookie: []
+      responses:
+        '200':
+          description: New access session and refresh credential issued
+          headers:
+            Set-Cookie:
+              description: Replaced HttpOnly, Secure, host-only refresh cookie; SameSite=None; Path=/api/v1/auth; no Domain attribute
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '401':
+          description: Refresh credential invalid or revoked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke the current session
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Current refresh and access credentials revoked
+          headers:
+            Set-Cookie:
+              description: Refresh cookie cleared with matching HttpOnly, Secure, host-only, SameSite=None, Path=/api/v1/auth attributes and no Domain attribute
+              schema:
+                type: string
+        '401':
+          description: Access credential missing or revoked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    refreshCookie:
+      type: apiKey
+      in: cookie
+      name: refresh_token
+  schemas:
+    RegisterResponse:
+      type: object
+      required: [id, email, fullName, role, isActive]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+          format: email
+        fullName:
+          type: string
+        role:
+          type: string
+          enum: [USER, ADMIN]
+        isActive:
+          type: boolean
+    LoginResponse:
+      type: object
+      required: [accessToken]
+      additionalProperties: false
+      properties:
+        accessToken:
+          type: string
+    ErrorResponse:
+      type: object
+      required: [statusCode, message]
+      additionalProperties: false
+      properties:
+        statusCode:
+          type: integer
+        message:
+          type: string
+    RegisterRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password, fullName]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 8
+        fullName:
+          type: string
+          minLength: 1
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string

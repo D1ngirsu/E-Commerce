@@ -6,3 +6,48 @@ datasource db {
   provider = "mongodb"
   url      = env("DATABASE_URL")
 }
+
+enum AccountRole {
+  USER
+  ADMIN
+}
+
+enum AccountProvider {
+  LOCAL
+  GOOGLE
+  GITHUB
+}
+
+enum OAuthProvider {
+  GOOGLE
+  GITHUB
+}
+
+model Account {
+  id           String            @id @default(auto()) @map("_id") @db.ObjectId
+  email        String            @unique
+  fullName     String
+  passwordHash String?
+  role         AccountRole       @default(USER)
+  provider     AccountProvider   @default(LOCAL)
+  isActive     Boolean           @default(true)
+  avatarUrl    String?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+  identities   ProviderIdentity[]
+}
+
+model ProviderIdentity {
+  id           String        @id @default(auto()) @map("_id") @db.ObjectId
+  accountId    String        @db.ObjectId
+  provider     OAuthProvider
+  providerId   String
+  verifiedEmail String
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  account      Account       @relation(fields: [accountId], references: [id])
+
+  @@unique([provider, providerId])
+  @@index([accountId])
+  @@index([verifiedEmail])
+}
