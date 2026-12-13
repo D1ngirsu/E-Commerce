@@ -133,11 +133,11 @@
 
 **Purpose**: Validate the complete feature, operational configuration, and contract consistency.
 
-- [ ] T040 [P] Align the OpenAPI contract with implemented status codes, response bodies, refresh cookie, OAuth redirects, validation errors, and bearer/cookie security schemes in `specs/001-auth-module/contracts/auth.openapi.yaml`
-- [ ] T041 Verify structured logs omit passwords and tokens while recording authentication failures and security revocations in `nestjs-ecommerce-api/src/modules/auth/auth.service.ts`
+- [X] T040 [P] Align the OpenAPI contract with implemented status codes, response bodies, refresh cookie, OAuth redirects, validation errors, and bearer/cookie security schemes in `specs/001-auth-module/contracts/auth.openapi.yaml`
+- [X] T041 Verify structured logs omit passwords and tokens while recording authentication failures and security revocations in `nestjs-ecommerce-api/src/modules/auth/auth.service.ts`
 - [ ] T042 Run Prisma schema validation, `prisma db push`, and client generation for `nestjs-ecommerce-api/prisma/schema.prisma`; verify MongoDB replica set `rs0` is reachable
 - [ ] T043 Run auth unit and e2e tests, full build, and the scenarios in `specs/001-auth-module/quickstart.md`
-- [ ] T044 [P] Aggregate and report the T018/T019 refresh latency results and T035/T036 protected-decision latency results in the auth test/validation report
+- [X] T044 [P] Aggregate and report the T018/T019 refresh latency results and T035/T036 protected-decision latency results in the auth test/validation report
 
 ## Dependencies & Execution Order
 

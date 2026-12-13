@@ -4,6 +4,7 @@ import {
   Injectable,
   Inject,
   BadRequestException,
+  Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
@@ -65,6 +66,8 @@ return 1
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
@@ -72,6 +75,13 @@ export class AuthService {
     @Inject(authConfig.KEY)
     private readonly config: ConfigType<typeof authConfig>,
   ) {}
+
+  private logSecurityEvent(
+    event: string,
+    details: Record<string, string | number | boolean> = {},
+  ): void {
+    this.logger.log(JSON.stringify({ event, ...details }));
+  }
 
   async register(dto: RegisterDto) {
     const email = dto.email.trim().toLowerCase();
@@ -121,6 +131,10 @@ export class AuthService {
       account.passwordHash === null ||
       !(await bcrypt.compare(dto.password, account.passwordHash))
     ) {
+      this.logSecurityEvent('authentication_failure', {
+        operation: 'login',
+        reason: 'invalid_credentials',
+      });
       throw new UnauthorizedException('Invalid credentials');
     }
 
@@ -161,6 +175,10 @@ export class AuthService {
         secret: this.config.jwtRefreshSecret,
       });
     } catch {
+      this.logSecurityEvent('authentication_failure', {
+        operation: 'refresh',
+        reason: 'invalid_refresh_token',
+      });
       throw new UnauthorizedException('Invalid refresh credential');
     }
 
@@ -177,6 +195,10 @@ export class AuthService {
       select: { id: true, role: true, isActive: true },
     });
     if (!account?.isActive) {
+      this.logSecurityEvent('authentication_failure', {
+        operation: 'refresh',
+        reason: 'inactive_or_unknown_account',
+      });
       throw new UnauthorizedException('Invalid refresh credential');
     }
 
@@ -204,6 +226,11 @@ export class AuthService {
       );
 
     if (result !== 1) {
+      this.logSecurityEvent('security_revocation', {
+        operation: 'refresh',
+        reason: 'replayed_or_consumed_refresh_token',
+        accountId: account.id,
+      });
       throw new UnauthorizedException('Invalid refresh credential');
     }
 
@@ -224,6 +251,10 @@ export class AuthService {
         );
       }
     } catch {
+      this.logSecurityEvent('authentication_failure', {
+        operation: 'logout',
+        reason: 'invalid_session_credentials',
+      });
       throw new UnauthorizedException('Invalid session credentials');
     }
 
@@ -257,6 +288,11 @@ export class AuthService {
         this.redis.blacklistKey(accessPayload.jti),
         accessTtl,
       );
+
+    this.logSecurityEvent('security_revocation', {
+      operation: 'logout',
+      accountId: accessPayload.sub,
+    });
   }
 
   async oauthSignIn(profile: OAuthProfile): Promise<{
@@ -268,6 +304,10 @@ export class AuthService {
       !profile.verifiedEmail ||
       !profile.fullName
     ) {
+      this.logSecurityEvent('authentication_failure', {
+        operation: 'oauth',
+        reason: 'missing_verified_profile',
+      });
       throw new BadRequestException(
         'Provider account is missing a verified email or profile identifier',
       );
@@ -300,6 +340,11 @@ export class AuthService {
       });
 
       if (existingAccount?.isActive === false) {
+        this.logSecurityEvent('authentication_failure', {
+          operation: 'oauth',
+          provider: profile.provider,
+          reason: 'inactive_account',
+        });
         throw new ForbiddenException('Account is inactive');
       }
 
@@ -336,6 +381,11 @@ export class AuthService {
     }
 
     if (!account?.isActive) {
+      this.logSecurityEvent('authentication_failure', {
+        operation: 'oauth',
+        provider: profile.provider,
+        reason: 'inactive_account',
+      });
       throw new ForbiddenException('Account is inactive');
     }
 
