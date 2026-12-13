@@ -1,7 +1,9 @@
 import {
   ConflictException,
+  ForbiddenException,
   Injectable,
   Inject,
+  BadRequestException,
   UnauthorizedException,
 } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
@@ -21,6 +23,14 @@ interface RefreshPayload {
   sub: string;
   jti: string;
   exp: number;
+}
+
+export interface OAuthProfile {
+  provider: 'GOOGLE' | 'GITHUB';
+  providerId: string;
+  verifiedEmail: string;
+  fullName: string;
+  avatarUrl?: string;
 }
 
 const ROTATE_REFRESH_SESSION_SCRIPT = `
@@ -247,6 +257,108 @@ export class AuthService {
         this.redis.blacklistKey(accessPayload.jti),
         accessTtl,
       );
+  }
+
+  async oauthSignIn(profile: OAuthProfile): Promise<{
+    accessToken: string;
+    refreshToken: string;
+  }> {
+    if (
+      !profile.providerId ||
+      !profile.verifiedEmail ||
+      !profile.fullName
+    ) {
+      throw new BadRequestException(
+        'Provider account is missing a verified email or profile identifier',
+      );
+    }
+
+    const email = profile.verifiedEmail.trim().toLowerCase();
+    const identity = await this.prisma.providerIdentity.findUnique({
+      where: {
+        provider_providerId: {
+          provider: profile.provider,
+          providerId: profile.providerId,
+        },
+      },
+      include: { account: true },
+    });
+
+    let account:
+      | {
+          id: string;
+          role: 'USER' | 'ADMIN';
+          isActive: boolean;
+        }
+      | undefined;
+
+    if (identity) {
+      account = identity.account;
+    } else {
+      const existingAccount = await this.prisma.account.findUnique({
+        where: { email },
+      });
+
+      if (existingAccount?.isActive === false) {
+        throw new ForbiddenException('Account is inactive');
+      }
+
+      account = await this.prisma.$transaction(async (transaction) => {
+        const linkedAccount =
+          existingAccount ??
+          (await transaction.account.create({
+            data: {
+              email,
+              fullName: profile.fullName,
+              passwordHash: null,
+              role: 'USER',
+              provider: profile.provider,
+              isActive: true,
+              ...(profile.avatarUrl ? { avatarUrl: profile.avatarUrl } : {}),
+            },
+          }));
+
+        await transaction.providerIdentity.create({
+          data: {
+            accountId: linkedAccount.id,
+            provider: profile.provider,
+            providerId: profile.providerId,
+            verifiedEmail: email,
+          },
+        });
+
+        return {
+          id: linkedAccount.id,
+          role: linkedAccount.role,
+          isActive: linkedAccount.isActive,
+        };
+      });
+    }
+
+    if (!account?.isActive) {
+      throw new ForbiddenException('Account is inactive');
+    }
+
+    const refreshTokenId = randomUUID();
+    const accessToken = this.createAccessToken(account.id, account.role);
+    const refreshToken = this.createRefreshToken(account.id, refreshTokenId);
+    const client = this.redis.getClient();
+    await client.set(
+      this.redis.refreshKey(account.id, refreshTokenId),
+      refreshToken,
+      'EX',
+      REFRESH_TTL_SECONDS,
+    );
+    await client.sadd(
+      this.redis.refreshSessionIndex(account.id),
+      refreshTokenId,
+    );
+    await client.expire(
+      this.redis.refreshSessionIndex(account.id),
+      REFRESH_TTL_SECONDS,
+    );
+
+    return { accessToken, refreshToken };
   }
 
   private createAccessToken(accountId: string, role: 'USER' | 'ADMIN'): string {

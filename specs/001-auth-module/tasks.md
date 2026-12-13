@@ -98,15 +98,15 @@
 
 ### Tests for User Story 2
 
-- [ ] T029 [P] [US2] Add OAuth profile-mapping, verified-email linking, provider identity uniqueness, multiple-provider identity handling, inactive-account tests, and Prisma transaction behavior tests in `nestjs-ecommerce-api/src/modules/auth/auth.service.spec.ts`
-- [ ] T030 [P] [US2] Add e2e tests for Google/GitHub callback success, cancellation/failure, cookie transport, credential-free redirects, and immediate refresh-cookie exchange for an access credential in `nestjs-ecommerce-api/test/auth.e2e-spec.ts`
+- [X] T029 [P] [US2] Add OAuth profile-mapping, verified-email linking, provider identity uniqueness, multiple-provider identity handling, inactive-account tests, and Prisma transaction behavior tests in `nestjs-ecommerce-api/src/modules/auth/auth.service.spec.ts`
+- [X] T030 [P] [US2] Add e2e tests for Google/GitHub callback success, cancellation/failure, cookie transport, credential-free redirects, and immediate refresh-cookie exchange for an access credential in `nestjs-ecommerce-api/test/auth.e2e-spec.ts`
 
 ### Implementation for User Story 2
 
-- [ ] T031 [P] [US2] Add Google and GitHub Passport strategies that require verified email and map provider profile identifiers in `nestjs-ecommerce-api/src/modules/auth/strategies/google.strategy.ts` and `nestjs-ecommerce-api/src/modules/auth/strategies/github.strategy.ts`
-- [ ] T032 [US2] Implement ProviderIdentity lookup and linking, verified normalized-email linking, default USER account creation, safe support for multiple provider identities, inactive-account denial, and Prisma transactions for account/provider writes in `nestjs-ecommerce-api/src/modules/auth/auth.service.ts`
-- [ ] T033 [US2] Add public provider start and callback endpoints that issue the 7-day refresh session in Redis, set the HttpOnly Secure refresh cookie, redirect to the configured frontend origin without credentials, and let the frontend obtain the 15-minute access credential through the refresh endpoint in `nestjs-ecommerce-api/src/modules/auth/auth.controller.ts`
-- [ ] T034 [US2] Document provider callback URLs and Google/GitHub configuration variables in `nestjs-ecommerce-api/.env.example`
+- [X] T031 [P] [US2] Add Google and GitHub Passport strategies that require verified email and map provider profile identifiers in `nestjs-ecommerce-api/src/modules/auth/strategies/google.strategy.ts` and `nestjs-ecommerce-api/src/modules/auth/strategies/github.strategy.ts`
+- [X] T032 [US2] Implement ProviderIdentity lookup and linking, verified normalized-email linking, default USER account creation, safe support for multiple provider identities, inactive-account denial, and Prisma transactions for account/provider writes in `nestjs-ecommerce-api/src/modules/auth/auth.service.ts`
+- [X] T033 [US2] Add public provider start and callback endpoints that issue the 7-day refresh session in Redis, set the HttpOnly Secure refresh cookie, redirect to the configured frontend origin without credentials, and let the frontend obtain the 15-minute access credential through the refresh endpoint in `nestjs-ecommerce-api/src/modules/auth/auth.controller.ts`
+- [X] T034 [US2] Document provider callback URLs and Google/GitHub configuration variables in `nestjs-ecommerce-api/.env.example`
 
 **Checkpoint**: Both external providers complete sign-in and safe account linking independently of local password login.
 
@@ -118,14 +118,14 @@
 
 ### Tests for User Story 5
 
-- [ ] T035 [P] [US5] Add guard tests for public bypass, missing/invalid JWT, USER denial, ADMIN authorization, and latency assertions that at least 95 percent of protected decisions complete within 10 milliseconds in `nestjs-ecommerce-api/src/common/guards/roles.guard.spec.ts` and `nestjs-ecommerce-api/src/common/guards/jwt-auth.guard.spec.ts`
-- [ ] T036 [P] [US5] Add e2e coverage for anonymous, USER, and ADMIN access outcomes on protected test routes in `nestjs-ecommerce-api/test/auth.e2e-spec.ts`
+- [X] T035 [P] [US5] Add guard tests for public bypass, missing/invalid JWT, USER denial, ADMIN authorization, and latency assertions that at least 95 percent of protected decisions complete within 10 milliseconds in `nestjs-ecommerce-api/src/common/guards/roles.guard.spec.ts` and `nestjs-ecommerce-api/src/common/guards/jwt-auth.guard.spec.ts`
+- [X] T036 [P] [US5] Add e2e coverage for anonymous, USER, and ADMIN access outcomes on protected test routes in `nestjs-ecommerce-api/test/auth.e2e-spec.ts`
 
 ### Implementation for User Story 5
 
-- [ ] T037 [US5] Apply explicit public metadata to registration, login, refresh, and OAuth routes and authenticated metadata to logout in `nestjs-ecommerce-api/src/modules/auth/auth.controller.ts`
-- [ ] T038 [US5] Wire JWT and role guards consistently for protected application routes without changing public-route behavior in `nestjs-ecommerce-api/src/app.module.ts`
-- [ ] T039 [US5] Ensure controller and DTO Swagger metadata accurately documents public/authenticated status, role constraints, Bearer access, and cookie refresh behavior in `nestjs-ecommerce-api/src/modules/auth/auth.controller.ts`
+- [X] T037 [US5] Apply explicit public metadata to registration, login, refresh, and OAuth routes and authenticated metadata to logout in `nestjs-ecommerce-api/src/modules/auth/auth.controller.ts`
+- [X] T038 [US5] Wire JWT and role guards consistently for protected application routes without changing public-route behavior in `nestjs-ecommerce-api/src/app.module.ts`
+- [X] T039 [US5] Ensure controller and DTO Swagger metadata accurately documents public/authenticated status, role constraints, Bearer access, and cookie refresh behavior in `nestjs-ecommerce-api/src/modules/auth/auth.controller.ts`
 
 **Checkpoint**: Auth flow access levels and role restriction pass independent guard and e2e checks.
 

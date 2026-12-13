@@ -8,6 +8,8 @@ import { AuthService } from './auth.service';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
+import { GoogleStrategy } from './strategies/google.strategy';
+import { GithubStrategy } from './strategies/github.strategy';
 
 @Module({
   imports: [
@@ -25,6 +27,8 @@ import { RolesGuard } from '../../common/guards/roles.guard';
   providers: [
     AuthService,
     JwtStrategy,
+    GoogleStrategy,
+    GithubStrategy,
     JwtAuthGuard,
     RolesGuard,
   ],

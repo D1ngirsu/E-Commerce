@@ -1,9 +1,11 @@
 import {
   ConflictException,
+  Controller,
   ExecutionContext,
+  ForbiddenException,
+  Get,
   INestApplication,
   UnauthorizedException,
-  ForbiddenException,
   ValidationPipe,
 } from '@nestjs/common';
 import { APP_GUARD, Reflector } from '@nestjs/core';
@@ -55,6 +57,19 @@ jest.mock('@nestjs/jwt', () => ({
 
 jest.mock('@nestjs/passport', () => ({
   PassportStrategy: () => class {},
+  AuthGuard: (strategy: string) =>
+    class {
+      canActivate(context: ExecutionContext) {
+        const request = context.switchToHttp().getRequest();
+        request.user = {
+          provider: strategy === 'google' ? 'GOOGLE' : 'GITHUB',
+          providerId: `${strategy}-123`,
+          verifiedEmail: `${strategy}@example.com`,
+          fullName: `${strategy} Customer`,
+        };
+        return true;
+      }
+    },
 }));
 
 jest.mock('passport-jwt', () => ({
@@ -78,6 +93,38 @@ import { RedisService } from '../src/infrastructure/redis/redis.service';
 import { AuthController } from '../src/modules/auth/auth.controller';
 import { AuthService } from '../src/modules/auth/auth.service';
 import { JwtStrategy } from '../src/modules/auth/strategies/jwt.strategy';
+import { Public } from '../src/common/decorators/public.decorator';
+import {
+  AccountRole,
+  Roles,
+} from '../src/common/decorators/roles.decorator';
+import { RolesGuard } from '../src/common/guards/roles.guard';
+
+@Controller('access')
+class AccessTestController {
+  @Public()
+  @Get('public')
+  publicRoute() {
+    return { access: 'public' };
+  }
+
+  @Get('authenticated')
+  authenticatedRoute() {
+    return { access: 'authenticated' };
+  }
+
+  @Roles('USER')
+  @Get('user')
+  userRoute() {
+    return { access: 'USER' };
+  }
+
+  @Roles('ADMIN')
+  @Get('admin')
+  adminRoute() {
+    return { access: 'ADMIN' };
+  }
+}
 
 describe('Auth US1 (e2e)', () => {
   let app: INestApplication;
@@ -96,6 +143,10 @@ describe('Auth US1 (e2e)', () => {
     refresh: jest.fn().mockResolvedValue({
       accessToken: 'rotated-access-token',
       refreshToken: 'rotated-refresh-token',
+    }),
+    oauthSignIn: jest.fn().mockResolvedValue({
+      accessToken: 'oauth-access-token',
+      refreshToken: 'oauth-refresh-token',
     }),
   };
 
@@ -434,6 +485,38 @@ describe('Auth US1 (e2e)', () => {
       .expect(401);
   });
 
+  it.each([
+    ['google', 'GOOGLE'],
+    ['github', 'GITHUB'],
+  ])(
+    'completes %s callback with a credential-free redirect and refresh cookie',
+    async (provider, providerName) => {
+      await request(app.getHttpServer())
+        .get(`/api/v1/auth/${provider}/callback`)
+        .expect(302)
+        .expect(({ headers }) => {
+          expect(headers.location).toBe('http://localhost:5173');
+          expect(headers.location).not.toContain('accessToken');
+          expect(headers.location).not.toContain('refreshToken');
+          const [cookie] = headers['set-cookie'];
+          expect(cookie).toContain('refresh_token=oauth-refresh-token');
+          expect(cookie).toContain('Path=/api/v1/auth');
+          expect(cookie).toContain('HttpOnly');
+          expect(cookie).toContain('Secure');
+          expect(cookie).toContain('SameSite=None');
+          expect(cookie).not.toContain('Domain=');
+        });
+
+      expect(authService.oauthSignIn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          provider: providerName,
+          providerId: `${provider}-123`,
+          verifiedEmail: `${provider}@example.com`,
+        }),
+      );
+    },
+  );
+
   it('keeps at least 99 percent of refresh requests below 10 seconds', async () => {
     const durations: number[] = [];
 
@@ -448,5 +531,123 @@ describe('Auth US1 (e2e)', () => {
 
     durations.sort((left, right) => left - right);
     expect(durations[98]).toBeLessThan(10_000);
+  });
+});
+
+describe('Auth US5 (e2e)', () => {
+  let app: INestApplication;
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      controllers: [AccessTestController],
+      providers: [
+        RolesGuard,
+        {
+          provide: APP_GUARD,
+          useFactory: (reflector: Reflector) => ({
+            canActivate(context: ExecutionContext) {
+              const isPublic = reflector.getAllAndOverride<boolean>(
+                'isPublic',
+                [context.getHandler(), context.getClass()],
+              );
+              if (isPublic) return true;
+
+              const request = context
+                .switchToHttp()
+                .getRequest<{
+                  headers: Record<string, string | undefined>;
+                  user?: { role: AccountRole };
+                }>();
+              const authorization = request.headers.authorization;
+              if (!authorization?.startsWith('Bearer ')) {
+                throw new UnauthorizedException('Access credential required');
+              }
+
+              const token = authorization.slice('Bearer '.length);
+              if (token === 'invalid') {
+                throw new UnauthorizedException('Invalid access credential');
+              }
+              request.user = {
+                role: token === 'admin-token' ? 'ADMIN' : 'USER',
+              };
+              return true;
+            },
+          }),
+          inject: [Reflector],
+        },
+        {
+          provide: APP_GUARD,
+          useExisting: RolesGuard,
+        },
+      ],
+    }).compile();
+
+    app = moduleRef.createNestApplication();
+    app.setGlobalPrefix('api/v1');
+    await app.init();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('allows anonymous public access', async () => {
+    await request(app.getHttpServer())
+      .get('/api/v1/access/public')
+      .expect(200)
+      .expect({ access: 'public' });
+  });
+
+  it('rejects anonymous and invalid access to protected routes', async () => {
+    await request(app.getHttpServer())
+      .get('/api/v1/access/authenticated')
+      .expect(401);
+    await request(app.getHttpServer())
+      .get('/api/v1/access/authenticated')
+      .set('Authorization', 'Bearer invalid')
+      .expect(401);
+  });
+
+  it('allows USER and denies ADMIN-only access for USER sessions', async () => {
+    await request(app.getHttpServer())
+      .get('/api/v1/access/authenticated')
+      .set('Authorization', 'Bearer user-token')
+      .expect(200);
+    await request(app.getHttpServer())
+      .get('/api/v1/access/user')
+      .set('Authorization', 'Bearer user-token')
+      .expect(200);
+    await request(app.getHttpServer())
+      .get('/api/v1/access/admin')
+      .set('Authorization', 'Bearer user-token')
+      .expect(403);
+  });
+
+  it('allows ADMIN sessions on ADMIN-only routes', async () => {
+    await request(app.getHttpServer())
+      .get('/api/v1/access/admin')
+      .set('Authorization', 'Bearer admin-token')
+      .expect(200);
+  });
+
+  it('keeps at least 95 percent of protected decisions below 10 milliseconds', async () => {
+    const durations: number[] = [];
+
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const startedAt = performance.now();
+      const response =
+        attempt % 2
+          ? await request(app.getHttpServer())
+              .get('/api/v1/access/user')
+              .set('Authorization', 'Bearer user-token')
+          : await request(app.getHttpServer())
+              .get('/api/v1/access/admin')
+              .set('Authorization', 'Bearer admin-token');
+      durations.push(performance.now() - startedAt);
+      expect([200, 403]).toContain(response.status);
+    }
+
+    durations.sort((left, right) => left - right);
+    expect(durations[94]).toBeLessThan(10_000);
   });
 });

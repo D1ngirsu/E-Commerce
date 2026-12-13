@@ -1,4 +1,9 @@
-import { ConflictException, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  UnauthorizedException,
+} from '@nestjs/common';
 
 jest.mock('@nestjs/jwt', () => ({
   JwtService: class {
@@ -415,5 +420,214 @@ describe('AuthService - User Story 1', () => {
       'blacklist:access-current',
       expect.any(Number),
     );
+  });
+});
+
+describe('AuthService - User Story 2 OAuth linking', () => {
+  it('creates and links a new verified provider account in a Prisma transaction', async () => {
+    const createdAccount = {
+      id: 'account-oauth',
+      role: 'USER' as const,
+      isActive: true,
+      email: 'oauth@example.com',
+    };
+    const transaction = {
+      account: {
+        create: jest.fn().mockResolvedValue(createdAccount),
+      },
+      providerIdentity: {
+        create: jest.fn().mockResolvedValue({ id: 'identity-1' }),
+      },
+    };
+    const prisma = {
+      providerIdentity: { findUnique: jest.fn().mockResolvedValue(null) },
+      account: { findUnique: jest.fn().mockResolvedValue(null) },
+      $transaction: jest.fn(
+        async (callback: (tx: typeof transaction) => unknown) =>
+          callback(transaction),
+      ),
+    };
+    const redisClient = {
+      set: jest.fn().mockResolvedValue('OK'),
+      sadd: jest.fn().mockResolvedValue(1),
+      expire: jest.fn().mockResolvedValue(1),
+    };
+    const redis = {
+      getClient: jest.fn(() => redisClient),
+      refreshKey: jest.fn(
+        (userId: string, tokenId: string) =>
+          `refresh_token:${userId}:${tokenId}`,
+      ),
+      refreshSessionIndex: jest.fn(
+        (userId: string) => `refresh_sessions:${userId}`,
+      ),
+    };
+    const jwt = {
+      sign: jest.fn().mockReturnValue('signed-token'),
+    };
+    const service = new AuthService(
+      prisma as unknown as PrismaService,
+      redis as unknown as RedisService,
+      jwt as unknown as JwtService,
+      {
+        jwtAccessSecret: 'access-secret',
+        jwtAccessExpiresIn: '15m',
+        jwtRefreshSecret: 'refresh-secret',
+        jwtRefreshExpiresIn: '7d',
+      } as never,
+    );
+
+    await expect(
+      service.oauthSignIn({
+        provider: 'GOOGLE',
+        providerId: 'google-123',
+        verifiedEmail: ' OAuth@Example.COM ',
+        fullName: 'OAuth Customer',
+        avatarUrl: 'https://example.com/avatar.png',
+      }),
+    ).resolves.toEqual({
+      accessToken: 'signed-token',
+      refreshToken: 'signed-token',
+    });
+
+    expect(prisma.$transaction).toHaveBeenCalled();
+    expect(transaction.account.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        email: 'oauth@example.com',
+        role: 'USER',
+        provider: 'GOOGLE',
+        passwordHash: null,
+        isActive: true,
+      }),
+    });
+    expect(transaction.providerIdentity.create).toHaveBeenCalled();
+  });
+
+  it('links a verified provider to an existing normalized email without duplicate creation', async () => {
+    const existingAccount = {
+      id: 'account-local',
+      role: 'USER' as const,
+      isActive: true,
+      email: 'linked@example.com',
+    };
+    const transaction = {
+      account: { create: jest.fn() },
+      providerIdentity: {
+        create: jest.fn().mockResolvedValue({ id: 'identity-1' }),
+      },
+    };
+    const prisma = {
+      providerIdentity: { findUnique: jest.fn().mockResolvedValue(null) },
+      account: { findUnique: jest.fn().mockResolvedValue(existingAccount) },
+      $transaction: jest.fn(
+        async (callback: (tx: typeof transaction) => unknown) =>
+          callback(transaction),
+      ),
+    };
+    const redis = {
+      getClient: jest.fn(() => ({
+        set: jest.fn().mockResolvedValue('OK'),
+        sadd: jest.fn().mockResolvedValue(1),
+        expire: jest.fn().mockResolvedValue(1),
+      })),
+      refreshKey: jest.fn(
+        (userId: string, tokenId: string) =>
+          `refresh_token:${userId}:${tokenId}`,
+      ),
+      refreshSessionIndex: jest.fn(
+        (userId: string) => `refresh_sessions:${userId}`,
+      ),
+    };
+    const jwt = { sign: jest.fn().mockReturnValue('signed-token') };
+    const service = new AuthService(
+      prisma as unknown as PrismaService,
+      redis as unknown as RedisService,
+      jwt as unknown as JwtService,
+      {
+        jwtAccessSecret: 'access-secret',
+        jwtAccessExpiresIn: '15m',
+        jwtRefreshSecret: 'refresh-secret',
+        jwtRefreshExpiresIn: '7d',
+      } as never,
+    );
+
+    await expect(
+      service.oauthSignIn({
+        provider: 'GITHUB',
+        providerId: 'github-456',
+        verifiedEmail: ' Linked@Example.com ',
+        fullName: 'Linked Customer',
+      }),
+    ).resolves.toEqual({
+      accessToken: 'signed-token',
+      refreshToken: 'signed-token',
+    });
+
+    expect(transaction.account.create).not.toHaveBeenCalled();
+    expect(transaction.providerIdentity.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        accountId: 'account-local',
+        provider: 'GITHUB',
+        providerId: 'github-456',
+        verifiedEmail: 'linked@example.com',
+      }),
+    });
+  });
+
+  it('supports multiple provider identities and rejects inactive accounts', async () => {
+    const inactiveAccount = {
+      id: 'account-inactive',
+      role: 'USER' as const,
+      isActive: false,
+    };
+    const prisma = {
+      providerIdentity: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'identity-1',
+          account: inactiveAccount,
+        }),
+      },
+      account: { findUnique: jest.fn() },
+      $transaction: jest.fn(),
+    };
+    const redis = {
+      getClient: jest.fn(),
+      refreshKey: jest.fn(),
+      refreshSessionIndex: jest.fn(),
+    };
+    const jwt = { sign: jest.fn() };
+    const service = new AuthService(
+      prisma as unknown as PrismaService,
+      redis as unknown as RedisService,
+      jwt as unknown as JwtService,
+      {} as never,
+    );
+
+    await expect(
+      service.oauthSignIn({
+        provider: 'GOOGLE',
+        providerId: 'google-inactive',
+        verifiedEmail: 'inactive@example.com',
+        fullName: 'Inactive Customer',
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('rejects provider profiles missing required verified identity data', async () => {
+    const service = new AuthService(
+      {} as unknown as PrismaService,
+      {} as unknown as RedisService,
+      {} as unknown as JwtService,
+      {} as never,
+    );
+
+    await expect(
+      service.oauthSignIn({
+        provider: 'GITHUB',
+        providerId: '',
+        verifiedEmail: '',
+        fullName: 'Missing Identity',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 });
