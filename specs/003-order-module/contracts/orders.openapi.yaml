@@ -1,0 +1,368 @@
+openapi: 3.0.3
+info:
+  title: Orders API
+  version: 1.0.0
+  description: Customer checkout and order history, signed payment notifications, and administrator fulfillment.
+servers:
+  - url: /api/v1
+tags:
+  - name: Orders
+paths:
+  /orders/checkout:
+    post:
+      tags: [Orders]
+      summary: Create an order from selected items
+      description: COD orders are confirmed immediately; VNPay and Stripe orders reserve stock for 15 minutes and await verified payment.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckoutRequest'
+      responses:
+        '201':
+          description: Order created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckoutResult'
+        '400':
+          description: Invalid checkout data or insufficient stock.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /orders/webhook/payment:
+    post:
+      tags: [Orders]
+      summary: Receive a payment-provider notification
+      description: Public route; provider-specific signature and amount verification are mandatory before any state change. Callback fields are provider-defined and must not be trusted without verification.
+      security: []
+      parameters:
+        - in: header
+          name: Stripe-Signature
+          required: false
+          schema: { type: string }
+          description: Required and verified for Stripe callbacks.
+        - in: header
+          name: X-Payment-Signature
+          required: false
+          schema: { type: string }
+          description: Provider signature header when required by the configured provider contract.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Provider-specific signed callback payload. Required fields and canonical signature input are defined by the provider adapter.
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: { type: string }
+              description: Provider-specific signed form payload, where applicable.
+      responses:
+        '200':
+          description: VNPay returns its success response code and message; Stripe receives a 2xx JSON acknowledgement. Duplicate notifications receive the same successful acknowledgement without repeating settlement.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/VnpayPaymentAcknowledgement'
+                  - $ref: '#/components/schemas/StripePaymentAcknowledgement'
+        '400':
+          description: Invalid signature, amount, or callback data.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /orders/my-orders:
+    get:
+      tags: [Orders]
+      summary: List the authenticated customer's orders
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/StatusFilter'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Owner-scoped, newest-first order page.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderPage'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /orders:
+    get:
+      tags: [Orders]
+      summary: List all orders (ADMIN)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/StatusFilter'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Newest-first order page.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /orders/{id}:
+    get:
+      tags: [Orders]
+      summary: Get order details
+      description: A USER may read only their own order; an ADMIN may read any order.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Order, saved address, item snapshots, and status history.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /orders/{id}/status:
+    patch:
+      tags: [Orders]
+      summary: Advance or cancel an order (ADMIN)
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [SHIPPING, DELIVERED, CANCELLED]
+      responses:
+        '200':
+          description: Updated order and appended status history.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '400':
+          description: Invalid state transition.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Concurrent order update or inventory settlement conflict.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    StatusFilter:
+      in: query
+      name: status
+      required: false
+      schema:
+        $ref: '#/components/schemas/OrderStatus'
+    Page:
+      in: query
+      name: page
+      schema: { type: integer, minimum: 1, default: 1 }
+    Limit:
+      in: query
+      name: limit
+      schema: { type: integer, minimum: 1, default: 10 }
+  schemas:
+    OrderStatus:
+      type: string
+      enum: [PENDING, CONFIRMED, PAID, SHIPPING, DELIVERED, CANCELLED]
+    PaymentMethod:
+      type: string
+      enum: [COD, VNPAY, STRIPE]
+    CheckoutRequest:
+      type: object
+      required: [items, shippingAddress, paymentMethod]
+      properties:
+        checkoutSource:
+          type: string
+          enum: [DIRECT, CART]
+          default: DIRECT
+          description: Set to CART only when submitted items came from the authenticated user's Cart; omitted means DIRECT.
+        items:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [sku, quantity]
+            properties:
+              sku: { type: string, minLength: 1 }
+              quantity: { type: integer, minimum: 1 }
+        shippingAddress:
+          $ref: '#/components/schemas/ShippingAddress'
+        paymentMethod:
+          $ref: '#/components/schemas/PaymentMethod'
+    ShippingAddress:
+      type: object
+      required: [fullName, phone, street, city]
+      properties:
+        fullName: { type: string, minLength: 1 }
+        phone: { type: string, minLength: 1 }
+        street: { type: string, minLength: 1 }
+        city: { type: string, minLength: 1 }
+    OrderItem:
+      type: object
+      required: [productId, sku, productName, unitPrice, quantity, variantAttributes]
+      properties:
+        productId: { type: string }
+        sku: { type: string }
+        productName: { type: string }
+        unitPrice: { type: number, minimum: 0 }
+        quantity: { type: integer, minimum: 1 }
+        variantAttributes:
+          type: object
+          additionalProperties: true
+    OrderStatusChange:
+      type: object
+      required: [fromStatus, toStatus, changedAt, actorType]
+      properties:
+        fromStatus:
+          type: string
+          enum: [PENDING, CONFIRMED, PAID, SHIPPING, DELIVERED, CANCELLED]
+          nullable: true
+        toStatus:
+          $ref: '#/components/schemas/OrderStatus'
+        changedAt: { type: string, format: date-time }
+        actorType:
+          type: string
+          enum: [USER, ADMIN, PAYMENT_PROVIDER, SYSTEM]
+        actorId: { type: string, nullable: true }
+    Order:
+      type: object
+      required: [id, orderCode, userId, items, totalAmount, shippingAddress, paymentMethod, status, statusHistory, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        orderCode: { type: string }
+        userId: { type: string }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/OrderItem' }
+        totalAmount: { type: number, minimum: 0 }
+        shippingAddress:
+          $ref: '#/components/schemas/ShippingAddress'
+        paymentMethod:
+          $ref: '#/components/schemas/PaymentMethod'
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        expiresAt: { type: string, format: date-time, nullable: true }
+        statusHistory:
+          type: array
+          items: { $ref: '#/components/schemas/OrderStatusChange' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    CheckoutResult:
+      type: object
+      required: [order]
+      properties:
+        order:
+          $ref: '#/components/schemas/Order'
+        paymentUrl:
+          type: string
+          format: uri
+          nullable: true
+    OrderPage:
+      type: object
+      required: [items, total, page, limit, totalPages]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Order' }
+        total: { type: integer, minimum: 0 }
+        page: { type: integer, minimum: 1 }
+        limit: { type: integer, minimum: 1 }
+        totalPages: { type: integer, minimum: 0 }
+    VnpayPaymentAcknowledgement:
+      type: object
+      required: [RspCode, Message]
+      properties:
+        RspCode: { type: string, enum: ['00'] }
+        Message: { type: string, enum: ['Confirm Success'] }
+    StripePaymentAcknowledgement:
+      type: object
+      required: [received]
+      properties:
+        received: { type: boolean, enum: [true] }
+    Error:
+      type: object
+      required: [statusCode, message]
+      properties:
+        statusCode: { type: integer }
+        message:
+          oneOf:
+            - { type: string }
+            - type: array
+              items: { type: string }
+  responses:
+    ValidationError:
+      description: Invalid request data or pagination.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: Authentication is required or the supplied token is invalid.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: The authenticated account does not own the order or is not an administrator.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: The requested order does not exist.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }

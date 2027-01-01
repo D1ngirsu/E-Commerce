@@ -62,7 +62,7 @@ EXAMPLES:
 if ($PathsOnly) {
     $paths = Get-FeaturePathsEnv -NoPersist
 } else {
-    $paths = Get-FeaturePathsEnv
+    $paths = Get-FeaturePathsEnv -NoPersist
 }
 
 # If paths-only mode, output paths and exit (no validation)

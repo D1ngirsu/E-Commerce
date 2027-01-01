@@ -1,0 +1,177 @@
+openapi: 3.0.3
+info:
+  title: Cart API
+  version: 1.0.0
+  description: Authenticated user cart operations with current Product data and Redis-only quantity state.
+servers:
+  - url: /api/v1
+tags:
+  - name: Cart
+paths:
+  /cart:
+    get:
+      tags: [Cart]
+      summary: Get the authenticated user's current cart
+      description: Returns current published Product/variant details. Unavailable entries remain removable and contribute zero to totalPrice. Reads do not refresh cart expiry.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Current cart view, or an empty cart.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CartView'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/DependencyError'
+    delete:
+      tags: [Cart]
+      summary: Clear the authenticated user's entire cart
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Cart cleared.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClearCartResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/DependencyError'
+  /cart/items:
+    post:
+      tags: [Cart]
+      summary: Set a cart item quantity or remove it
+      description: Positive integer quantity replaces the field value. Quantity zero or less removes the field. Successful changes refresh the 30-day cart TTL.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetCartItemRequest'
+      responses:
+        '200':
+          description: Updated cart view.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CartView'
+        '400':
+          description: Invalid quantity or insufficient current Product stock.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Product is missing/unpublished or the SKU does not belong to it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/DependencyError'
+  /cart/items/{productId}/{sku}:
+    delete:
+      tags: [Cart]
+      summary: Remove one product variant from the authenticated user's cart
+      description: Deleting an absent field is idempotent. Encode reserved URL characters in the SKU.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: productId
+          required: true
+          schema: { type: string, minLength: 1 }
+        - in: path
+          name: sku
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: Updated cart view.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CartView'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/DependencyError'
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    SetCartItemRequest:
+      type: object
+      required: [productId, sku, quantity]
+      additionalProperties: false
+      properties:
+        productId: { type: string, minLength: 1 }
+        sku: { type: string, minLength: 1 }
+        quantity:
+          type: integer
+          description: Positive values set/replace quantity; zero or a negative integer removes the field.
+    CartView:
+      type: object
+      required: [items, totalPrice]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CartViewItem'
+        totalPrice: { type: number, minimum: 0 }
+    CartViewItem:
+      type: object
+      required: [productId, sku, quantity, available, productName, image, variantAttributes, unitPrice, subTotal]
+      properties:
+        productId: { type: string }
+        sku: { type: string }
+        quantity: { type: integer, minimum: 1 }
+        available: { type: boolean }
+        productName: { type: string, nullable: true }
+        image: { type: string, format: uri, nullable: true }
+        variantAttributes:
+          type: object
+          nullable: true
+          additionalProperties: true
+        unitPrice: { type: number, minimum: 0, nullable: true }
+        subTotal: { type: number, minimum: 0 }
+    ClearCartResult:
+      type: object
+      required: [cleared]
+      properties:
+        cleared: { type: boolean, enum: [true] }
+    Error:
+      type: object
+      required: [statusCode, message]
+      properties:
+        statusCode: { type: integer }
+        message:
+          oneOf:
+            - { type: string }
+            - type: array
+              items: { type: string }
+  responses:
+    Unauthorized:
+      description: Missing or invalid access token.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    DependencyError:
+      description: Redis or Products lookup failed; no success-shaped fallback is returned.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
